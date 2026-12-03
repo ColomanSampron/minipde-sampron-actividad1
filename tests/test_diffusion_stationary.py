@@ -2,6 +2,7 @@ import numpy as np
 
 from minipde.mesh import create_uniform_mesh
 from models.diffusion_stationary import StationaryDiffusionProblem
+from examples.activity1_diffusion import compute_energy_balance
 from minipde.operators import assemble_interior, assemble_system
 from minipde.linear_solvers import solve_numpy, solve_gauss_seidel
 
@@ -149,3 +150,56 @@ def test_manufactured_solution():
     )
 
     assert error < 0.02
+
+def test_energy_balance():
+
+    # Manufactured problem
+    def conductivity(x):
+        return 1.0 + x
+
+    def source(x):
+        return (
+            -10.0
+            - 5.0 * np.pi * np.cos(np.pi * x)
+            + 5.0 * np.pi**2 * (1.0 + x) * np.sin(np.pi * x)
+        )
+
+    problem = StationaryDiffusionProblem(
+        L=1.0,
+        conductivity=conductivity,
+        source=source,
+        u_left=20.0,
+        h_robin=2.0,
+        u_infinity=40.0 - 5.0 * np.pi,
+    )
+
+    # Generate mesh
+    x, interfaces, dx = create_uniform_mesh(
+        problem.L, 21
+    )
+
+    # Assemble system
+    A, b = assemble_system(
+        problem,
+        x,
+        interfaces,
+        dx
+    )
+
+    # Solve system
+    u_numerical = solve_numpy(A, b)
+
+    # Compute energy balance
+    balance = compute_energy_balance(
+        problem,
+        x,
+        interfaces,
+        dx,
+        u_numerical
+    )
+
+    # Check discrete conservation
+    assert abs(balance["balance_error"]) < 1e-10
+
+    # Check relative conservation error
+    assert balance["relative_error"] < 1e-10

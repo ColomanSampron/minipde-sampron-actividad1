@@ -25,13 +25,15 @@ def exact_solution(x):
     return 20.0 + 10.0 * x + 5.0 * np.sin(np.pi * x)
 
 
-def convergence_study(problem, exact_solution):
+def convergence_study(
+    problem,
+    exact_solution,
+    mesh_sizes=[21, 41, 81, 161]
+):
     """
     Hace un estudio de refinamiento de malla 
     para el problema de difusión estacionaria.
     """
-
-    mesh_sizes = [21, 41, 81, 161]
 
     results = []
 
@@ -75,12 +77,24 @@ def convergence_study(problem, exact_solution):
             A @ u_numerical - b
         )
 
+        # Balance de energía global
+        balance = compute_energy_balance(
+            problem,
+            x,
+            interfaces,
+            dx,
+            u_numerical
+        )
+
+        balance_error = abs(balance["balance_error"])
+
         results.append({
             "N": N,
             "dx": dx,
             "error_inf": error_inf,
             "error_l2": error_l2,
             "residual": residual,
+            "balance": balance_error
         })
 
     # Calcular ordenes de convergencia observados
@@ -109,8 +123,8 @@ def convergence_study(problem, exact_solution):
 
 def print_convergence_results(results):
 
-    print("\nCONVERGENCE STUDY")
-    print("-" * 100)
+    print("\nESTUDIO DE CONVERGENCIA")
+    print("-" * 115)
 
     print(
         f"{'N':>5} "
@@ -119,7 +133,8 @@ def print_convergence_results(results):
         f"{'Error L2':>14} "
         f"{'Order Inf':>12} "
         f"{'Order L2':>12} "
-        f"{'Residual':>14}"
+        f"{'Residual':>14} "
+        f"{'Balance':>14}"
     )
 
     for result in results:
@@ -131,10 +146,15 @@ def print_convergence_results(results):
             f"{result['error_l2']:14.6e} "
             f"{result['order_inf']:12.4f} "
             f"{result['order_l2']:12.4f} "
-            f"{result['residual']:14.6e}"
+            f"{result['residual']:14.6e} "
+            f"{result['balance']:14.6e}"
         )
 
-def plot_convergence(results):
+def plot_convergence(
+    results,
+    filename="convergence.png",
+    title="Estudio de refinamiento de malla"
+):
 
     dx_values = np.array([
         result["dx"] for result in results
@@ -160,26 +180,26 @@ def plot_convergence(results):
         dx_values,
         errors_inf,
         "o-",
-        label="Infinity norm"
+        label="Norma infinita"
     )
 
     plt.loglog(
         dx_values,
         errors_l2,
         "s-",
-        label="Discrete L2 norm"
+        label="Norma L2 discreta"
     )
 
     plt.loglog(
         dx_values,
         reference,
         "--",
-        label="Second-order reference (h²)"
+        label="Referencia de segundo orden (h²)"
     )
 
-    plt.xlabel("Mesh spacing h")
-    plt.ylabel("Numerical error")
-    plt.title("Mesh refinement study")
+    plt.xlabel("Espaciado de malla h (m)")
+    plt.ylabel("Error de temperatura (°C)")
+    plt.title(title)
 
     plt.grid(True, which="both", linestyle=":")
     plt.legend()
@@ -192,20 +212,23 @@ def plot_convergence(results):
     figures_dir.mkdir(exist_ok=True)
 
     plt.savefig(
-        figures_dir / "convergence.png",
+        figures_dir / filename,
         dpi=300
     )
 
     plt.close()
 
-def save_convergence_results(results):
+def save_convergence_results(
+    results,
+    filename="convergence.csv"
+):
 
     project_root = Path(__file__).resolve().parents[1]
 
     output_dir = project_root / "reports"
     output_dir.mkdir(exist_ok=True)
 
-    output_file = output_dir / "convergence.csv"
+    output_file = output_dir / filename
 
     fieldnames = [
         "N",
@@ -215,6 +238,7 @@ def save_convergence_results(results):
         "order_inf",
         "order_l2",
         "residual",
+        "balance"
     ]
 
     with open(output_file, "w", newline="") as file:
@@ -297,6 +321,199 @@ def compute_energy_balance(problem, x, interfaces, dx, u_numerical):
     }
 
 
+def physical_case():
+    """
+    Resuelve un problema de conducción de calor en estado estacionario
+    con conductividad variable y convección.
+    """
+
+    # Parámetros del problema
+    L = 0.1
+    u_left = 80.0
+    u_infinity = 20.0
+    h_robin = 20.0
+
+    # Conductividad variable
+    def conductivity(x):
+        return 10.0 + 5.0 * x / L
+
+    # Sin generación de calor interna
+    def source(x):
+        return np.zeros_like(x, dtype=float)
+
+    # Definir el problema de difusión estacionaria
+    problem = StationaryDiffusionProblem(
+        L=L,
+        conductivity=conductivity,
+        source=source,
+        u_left=u_left,
+        h_robin=h_robin,
+        u_infinity=u_infinity
+    )
+
+    # Flujo de calor de referencia usando la solución analítica
+    R_conduction = (L / 5.0) * np.log(1.5)
+
+    F_exact = (u_left - u_infinity) / (
+        R_conduction + 1.0 / h_robin
+    )
+
+    # Temperatura exacta en función de la posición
+    def physical_exact_solution(x):
+        return (
+            u_left
+            - F_exact * (L / 5.0)
+            * np.log(1.0 + x / (2.0 * L))
+        )
+
+    # Estudio de convergencia para el caso físico
+    physical_results = convergence_study(
+        problem,
+        physical_exact_solution,
+        mesh_sizes=[21, 41, 81, 161]
+    )
+
+    print("\nCASO FÍSICO - ESTUDIO DE CONVERGENCIA")
+
+    print_convergence_results(physical_results)
+
+    # Guardar resultados en CSV
+    save_convergence_results(
+        physical_results,
+        filename="physical_convergence.csv"
+    )
+
+    # Generar gráfico de convergencia log-log
+    plot_convergence(
+        physical_results,
+        filename="physical_convergence.png",
+        title="Physical case convergence"
+    )
+
+    # Generar malla
+    N = 81
+
+    x, interfaces, dx = create_uniform_mesh(
+        problem.L, N
+    )
+
+    u_exact = physical_exact_solution(x)
+
+
+    # Montar el sistema lineal completo
+    A, b = assemble_system(
+        problem,
+        x,
+        interfaces,
+        dx
+    )
+
+    # Resolver usando NumPy
+    u_numerical = solve_numpy(A, b)
+
+    # Resolver usando Gauss-Seidel
+    u_gs, iterations_gs, residual_gs = solve_gauss_seidel(
+        A,
+        b,
+        tol=1e-10,
+        max_iter=100000
+    )
+
+    # Diferencia entre las soluciones de ambos métodos
+    difference = np.linalg.norm(
+        u_numerical - u_gs,
+        ord=np.inf
+    )
+
+    print("\nCOMPARACIÓN DE AMBOS MÉTODOS")
+    print("-------------------------")
+
+    print("Iteraciones de Gauss-Seidel:", iterations_gs)
+    print("Residuo relativo de Gauss-Seidel:", residual_gs)
+    print("Diferencia entre solvers:", difference)
+
+    # Calcular el flujo de calor en la frontera derecha usando la condición de Robin
+    F_numpy = problem.h_robin * (
+        u_numerical[-1] - problem.u_infinity
+    )
+
+    F_gs = problem.h_robin * (
+        u_gs[-1] - problem.u_infinity
+    )
+
+    print("\nCOMPARACIÓN DE FLUJOS DE CALOR")
+    print("-------------------------")
+
+    print("Flujo de calor NumPy:", F_numpy)
+    print("Flujo de calor Gauss-Seidel:", F_gs)
+    print("Diferencia de flujo:", abs(F_numpy - F_gs))
+
+    print("\nCASO FÍSICO")
+    print("-------------------------")
+    print("Numero de nodos:", N)
+    print("Temperatura izquierda:", u_numerical[0])
+    print("Temperatura derecha:", u_numerical[-1])
+    print("Flujo de calor en la frontera derecha:", F_numpy)
+
+
+    # Error
+    error_inf = np.linalg.norm(
+        u_numerical - u_exact,
+        ord=np.inf
+    )
+
+    print("Flujo de calor exacto:", F_exact)
+    print("Error en la norma infinita:", error_inf)
+
+    # Balance de energía global
+    balance = compute_energy_balance(
+        problem,
+        x,
+        interfaces,
+        dx,
+        u_numerical
+    )
+
+    print("Error de balance discreto:", balance["balance_error"])
+
+    # Plot
+    project_root = Path(__file__).resolve().parents[1]
+    figures_dir = project_root / "figures"
+    figures_dir.mkdir(exist_ok=True)
+
+    plt.figure(figsize=(8, 5))
+
+    plt.plot(
+        x,
+        u_numerical,
+        "o-",
+        markersize=3,
+        label="Solución numérica"
+    )
+
+    plt.plot(
+        x,
+        u_exact,
+        "--",
+        label="Solución analítica"
+    )
+
+    plt.xlabel("Posición x (m)")
+    plt.ylabel("Temperatura (°C)")
+    plt.title("Conducción de calor en estado estacionario con conductividad variable")
+
+    plt.grid(True, linestyle=":")
+    plt.legend()
+    plt.tight_layout()
+
+    plt.savefig(
+        figures_dir / "physical_case.png",
+        dpi=300
+    )
+
+    plt.close()
+
+
 def main():
 
     problem = StationaryDiffusionProblem(
@@ -323,7 +540,7 @@ def main():
     # Generate convergence plot
     plot_convergence(results)
 
-    x, interfaces, dx = create_uniform_mesh(problem.L, 5)
+    x, interfaces, dx = create_uniform_mesh(problem.L, 21)
     # Monta el sistema lineal completo
     A, b = assemble_system(
         problem,
@@ -369,17 +586,20 @@ def main():
         x,
         interfaces,
         dx,
-        u_numpy
+        u_gs
     )
 
-    print("\nGLOBAL ENERGY BALANCE")
+    print("\nBALANCE DE ENERGÍA GLOBAL")
     print("-----------------------------")
 
-    print("Left flux:", balance["F_left"])
-    print("Right flux:", balance["F_right"])
-    print("Total source:", balance["Q_total"])
-    print("Balance error:", balance["balance_error"])
-    print("Relative error:", balance["relative_error"])
+    print("Flujo izquierdo:", balance["F_left"])
+    print("Flujo derecho:", balance["F_right"])
+    print("Fuente total:", balance["Q_total"])
+    print("Error en el balance:", balance["balance_error"])
+    print("Error relativo:", balance["relative_error"])
+
+    # Caso físico
+    physical_case()
 
 
 if __name__ == "__main__":
